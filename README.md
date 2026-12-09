@@ -71,5 +71,5 @@ Checkbox answers are normalized with a dedicated parser, so string values such a
   - `lib/api/` (`amplenote.js`, `gemini.js`, `index.js`) — Isolated `app.*` wrappers and Gemini REST client with retries/fallback, a bounded deadline, and truncation flagging.
   - `lib/utils/` (`security.js`, `datetime.js`, `coerce.js`) — Pure sanitization, URL/HTTPS validation, timestamping, and prompt-value coercion helpers.
 - **Bundle**: `node esbuild.js 32` → outputs `build/critic-reviewer.compiled.js` (~24 KB)
-- **Test**: `$env:NODE_OPTIONS="--experimental-vm-modules"; npx jest "anp-32-critic-reviewer/test" --verbose` (5 suites, 60 tests)
+- **Test**: `$env:NODE_OPTIONS="--experimental-vm-modules"; npx jest "anp-32-critic-reviewer/test" --verbose` (5 suites, 61 tests)
 - **Lint & Format**: `npx prettier --check "anp-32-critic-reviewer/critic-reviewer.js" "anp-32-critic-reviewer/lib/**/*.js"` and `npx eslint "anp-32-critic-reviewer/critic-reviewer.js" "anp-32-critic-reviewer/lib/"`

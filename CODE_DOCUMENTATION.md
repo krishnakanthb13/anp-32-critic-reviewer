@@ -59,19 +59,19 @@ Defines configuration, catalogs, input builders, and prompt builders:
 Thin wrappers over Amplenote's `app` API:
 - `getApiKey(app)` / `requireApiKey(app)`: Type-guarded settings lookup; alerts once with `MISSING_API_KEY_MESSAGE` when absent.
 - `requireAppMethod(app, method)`: Validates that `app` and `app[method]` are callable before invoking host methods.
-- `alert(app, message, options)` / `prompt(app, message, options)` / `createNote(app, name, tags)`: Guarded host pass-throughs.
-- `insertNoteContent(app, uuid, content)` / `openNote(app, uuid)`: Validated via `assertNoteUuid()` before calling `app.insertNoteContent({ uuid }, content, { atEnd: true })` or `app.navigate(...)`; `openNote()` treats a declined navigation (`navigate()` resolving `false`) as a failure.
+- `alert(app, message, options)` / `prompt(app, message, options)` / `createNote(app, name, tags)` / `setStatus(app, message)`: Guarded host pass-throughs (`setStatus` is best-effort via `app.context.setStatus`).
+- `insertNoteContent(app, uuid, content)` / `deleteNote(app, uuid)` / `openNote(app, uuid)`: Validated via `assertNoteUuid()` before calling `app.insertNoteContent({ uuid }, content, { atEnd: true })`, `app.deleteNote({ uuid })`, or `app.navigate(...)` (with `encodeURIComponent(safeUuid)`); `openNote()` treats a declined navigation (`navigate()` resolving `false`) as a failure.
 
 ### 2.4 `lib/api/gemini.js`
 Direct REST client for `https://generativelanguage.googleapis.com/v1beta`:
 - `generateContent(...)`: Validates `apiKey`, `model`, `prompt`; rejects a non-HTTPS request URL via `assertHttpsUrl()`; sends `x-goog-api-key` header (never query param); enforces an `AbortController` timeout (`45,000 ms` default, guarded and cleared in `finally`) across headers **and** a bounded `response.json()` read (`withTimeout`); verifies the final redirect URL via `assertSecureResponseUrl()` (post-fetch defense-in-depth). Appends a visible truncation note when `finishReason` is `MAX_TOKENS`/`SAFETY`/`RECITATION` and partial text exists.
-- `generateContentWithRetry(...)`: Retries transient statuses (`0, 429, 500, 502, 503, 504`) and empty responses up to `GEMINI_RETRY_ATTEMPTS` (`2`) per model across the ordered `models`; honors a `429` `Retry-After` header (via `parseRetryAfter()`); enforces a `GEMINI_TOTAL_TIMEOUT_MS` (`90,000 ms`) deadline across all models; unknown or retired model ids (`404`, `400` "not found"/"not supported") advance to the next model immediately; hard failures abort immediately. Returns `{ text, modelUsed }`.
+- `generateContentWithRetry(...)`: Retries transient statuses (`0, 429, 500, 502, 503`) and empty responses up to `GEMINI_RETRY_ATTEMPTS` (`2`) per model across the ordered `models`; honors a `429` `Retry-After` header (via `parseRetryAfter()`); enforces a `GEMINI_TOTAL_TIMEOUT_MS` (`90,000 ms`) deadline across all models; unknown or retired model ids (`404`, `400` "not found"/"not supported") and `504` timeouts advance to the next model immediately; hard failures abort immediately. Returns `{ text, modelUsed }`.
 - `describeError(...)`: Maps statuses to actionable copy; a concrete `promptFeedback.blockReason` takes precedence over generic 401/403 messaging.
 - `extractText(...)`: Joins all non-thought text parts of the candidate.
 - `isRetryable()`, `warrantsModelFallback()`, `parseRetryAfter()`: Pure classification/parsing helpers.
 
 ### 2.5 `lib/utils/` (`security.js`, `datetime.js`, `coerce.js`)
-- `security.js`: `sanitizeInline()` (strips invisible/control/bidi characters, collapses whitespace/newlines, measures and truncates on **code-point** boundaries so emoji are not over-truncated), `trimText()`, `assertHttpsUrl()`, `assertSecureResponseUrl()`.
+- `security.js`: `sanitizeInline()` (strips invisible/control/bidi characters, collapses whitespace/newlines, measures and truncates on **code-point** boundaries so emoji are not over-truncated; `buildInputNotices()` uses the same code-point length check), `escapeMarkdownInline()`, `trimText()`, `assertHttpsUrl()`, `assertSecureResponseUrl()`.
 - `datetime.js`: `formatStamp()` (`YYMMDD_HHMMSS` with invalid-`Date` fallback) and `buildNoteTitle()` (`<Topic> — <stamp>`).
 - `coerce.js`: `toBoolean()` (string-safe checkbox parsing: `"false"`/`"0"`/`"off"` → `false`) and `normalizePromptResult()` (array / label-keyed object / lone primitive → positional array; returns `null` only for a real cancellation).
 
@@ -80,5 +80,5 @@ Orchestrates the end-to-end flow:
 1. `runCriticReview()` is a thin safety-net wrapper around the flow so no unexpected error (including a rejected `app.alert`) escapes as an unhandled rejection.
 2. Checks `requireApiKey(app)`.
 3. Collects `[model, selectedTopic, customTopic, keepSimple, brainStorm, multiLevel]` via `collectOptions(app)`, normalizing the `app.prompt` shape with `normalizePromptResult()` and each checkbox with `toBoolean()`.
-4. Generates critique via `generateContentWithRetry()` using the chosen model followed by `GEMINI_FLASH_LITE_CHAIN` backups.
-5. Formats the markdown critique and metadata blockquote (`formatCriticNote()`), creates a note under `-reports/-critics`, inserts content, opens the note, and alerts completion.
+4. Updates non-blocking progress via `setStatus()` and generates critique via `generateContentWithRetry()` using the chosen model followed by `GEMINI_FLASH_LITE_CHAIN` backups.
+5. Formats the markdown critique and metadata blockquote (`formatCriticNote()`, escaping `topic` and `model` via `escapeMarkdownInline()`), creates a note under `-reports/-critics`, inserts content (best-effort rolling back via `deleteNote()` on write failure), opens the note, clears status, and alerts completion.
