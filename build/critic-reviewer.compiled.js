@@ -14,6 +14,13 @@ function sanitizeInline(value, maxLength = 500) {
 function trimText(value) {
   return typeof value === "string" ? value.trim() : "";
 }
+var MARKDOWN_SPECIAL_CHARS = /([\\`*_[\]()#!|~])/g;
+function escapeMarkdownInline(value) {
+  if (typeof value !== "string") return "";
+  const normalized = value.replace(/\s+/g, " ").trim();
+  if (!normalized) return "";
+  return normalized.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\\/g, "\\\\").replace(MARKDOWN_SPECIAL_CHARS, "\\$1");
+}
 function assertHttpsUrl(url) {
   let parsed;
   try {
@@ -168,7 +175,7 @@ function resolveTopic(topic, custom, random = Math.random) {
 }
 function buildInputNotices(custom) {
   const notices = [];
-  if (sanitizeInline(custom, Number.MAX_SAFE_INTEGER).length > TOPIC_MAX_LENGTH) {
+  if (Array.from(sanitizeInline(custom, Number.MAX_SAFE_INTEGER)).length > TOPIC_MAX_LENGTH) {
     notices.push(`Your custom topic was shortened to ${TOPIC_MAX_LENGTH} characters.`);
   }
   return notices;
@@ -213,6 +220,14 @@ function requireAppMethod(app, method) {
 async function alert(app, message, options = {}) {
   return requireAppMethod(app, "alert")(message, options);
 }
+function setStatus(app, message) {
+  const setStatusFn = app?.context?.setStatus;
+  if (typeof setStatusFn !== "function") return;
+  try {
+    setStatusFn.call(app.context, message);
+  } catch {
+  }
+}
 async function prompt(app, message, options) {
   return requireAppMethod(app, "prompt")(message, options);
 }
@@ -230,9 +245,13 @@ async function insertNoteContent(app, uuid, content) {
   const safeUuid = assertNoteUuid(uuid, "insert note content");
   return requireAppMethod(app, "insertNoteContent")({ uuid: safeUuid }, content, { atEnd: true });
 }
+async function deleteNote(app, uuid) {
+  const safeUuid = assertNoteUuid(uuid, "delete note");
+  return requireAppMethod(app, "deleteNote")({ uuid: safeUuid });
+}
 async function openNote(app, uuid) {
   const safeUuid = assertNoteUuid(uuid, "open note");
-  const navigated = await requireAppMethod(app, "navigate")(`https://www.amplenote.com/notes/${safeUuid}`);
+  const navigated = await requireAppMethod(app, "navigate")(`https://www.amplenote.com/notes/${encodeURIComponent(safeUuid)}`);
   if (navigated === false) {
     throw new Error("Amplenote declined to navigate to the note.");
   }
@@ -460,7 +479,7 @@ async function generateContentWithRetry({
         return { text, modelUsed: model };
       } catch (err) {
         lastError = err;
-        if (warrantsModelFallback(err)) break;
+        if (warrantsModelFallback(err) || err.status === 504) break;
         if (!isRetryable(err)) throw err;
         if (attempt < attempts) {
           const retryAfterMs = Number.isFinite(err?.retryAfterMs) ? err.retryAfterMs : 0;
@@ -563,9 +582,9 @@ function formatCriticNote(body, meta = {}) {
   } = meta ?? {};
   const cleanBody = String(body ?? "").trim();
   const metadata = [
-    `> Topic: ${topic}.`,
+    `> Topic: ${escapeMarkdownInline(topic)}.`,
     `> When: Reviewer_Critic_${stamp}.`,
-    `> Model: ${model}.`,
+    `> Model: ${escapeMarkdownInline(model)}.`,
     `> Keep It Simple: ${keepSimple}.`,
     `> Brainstorm the Details: ${brainStorm}.`,
     `> Multi-level Explanation: ${multiLevel}.`
@@ -598,10 +617,10 @@ async function runCriticReviewFlow(app) {
     await alert(app, STATUS_MESSAGES.cancelled, { preface: PLUGIN_NAME });
     return;
   }
-  const startedMessage = options.notices.length ? `${STATUS_MESSAGES.started}
-
-${options.notices.join("\n")}` : STATUS_MESSAGES.started;
-  await alert(app, startedMessage, { preface: PLUGIN_NAME });
+  if (options.notices.length) {
+    await alert(app, options.notices.join("\n"), { preface: PLUGIN_NAME });
+  }
+  setStatus(app, "Generating your critic review note\u2026");
   let generated;
   try {
     const models = [options.model, ...GEMINI_FLASH_LITE_CHAIN.filter((m) => m !== options.model)];
@@ -611,6 +630,7 @@ ${options.notices.join("\n")}` : STATUS_MESSAGES.started;
       prompt: buildCriticPrompt(options)
     });
   } catch (err) {
+    setStatus(app, "");
     await alertFailure(app, "Critic review generation failed.", err);
     return;
   }
@@ -627,6 +647,7 @@ ${options.notices.join("\n")}` : STATUS_MESSAGES.started;
     brainStorm: options.brainStorm,
     multiLevel: options.multiLevel
   });
+  setStatus(app, "Saving your critic review note\u2026");
   let uuid;
   try {
     uuid = await createNote(app, title, [TAG_CRITIC_REPORTS]);
@@ -635,10 +656,21 @@ ${options.notices.join("\n")}` : STATUS_MESSAGES.started;
     }
     await insertNoteContent(app, uuid, markdown);
   } catch (err) {
-    const summary = uuid ? `Could not write the critic review into the new note (${uuid}). The note may be empty - open it to check, or delete it.` : "Could not create the critic review note.";
+    setStatus(app, "");
+    let summary = "Could not create the critic review note.";
+    if (uuid) {
+      summary = `Could not write the critic review into the new note (${uuid}).`;
+      try {
+        const deleted = await deleteNote(app, uuid);
+        summary += deleted === false ? " An empty note may have been left behind." : " The empty note was removed.";
+      } catch {
+        summary += " An empty note may have been left behind.";
+      }
+    }
     await alertFailure(app, summary, err);
     return;
   }
+  setStatus(app, "");
   try {
     await openNote(app, uuid);
   } catch (err) {

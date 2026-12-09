@@ -1,93 +1,108 @@
-PASS anp-32-critic-reviewer/test/critic-reviewer.test.js
-  critic-reviewer entry & runCriticReview
-    √ Happy Path: exports AI Critic Reviewer appOption and creates + opens formatted note (49 ms)
-    √ Happy Path: custom topic overrides dropdown and emits truncation notice when oversized (3 ms)
-    √ Edge Cases: exits early on missing API key or cancelled prompt (1 ms)
-    √ Error Handling: alerts user when Gemini fails or note creation fails (2 ms)
-    √ Happy Path: parses string checkbox values without the Boolean('false') trap (2 ms)
-    √ Edge Cases: accepts a label-keyed object prompt result (2 ms)
-    √ Data integrity: saves a visible truncation note for MAX_TOKENS output (3 ms)
-    √ Error Handling: alerts when the note cannot be created (2 ms)
-    √ Error Handling: alerts when writing content into the new note fails (2 ms)
-    √ Error Handling: alerts when the saved note cannot be opened (1 ms)
+﻿node.exe : npm notice run plugin-template@0.0.89 npx
+At C:\Users\ADMIN\AppData\Roaming\npm\npx.ps1:24 char:5
++     & "node$exe"  "$basedir/node_modules/npm/bin/npx-cli.js" $args
++     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (npm notice run ...late@0.0.89 npx:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+npm notice run ^"jest^" anp-32-critic-reviewer/test --verbose --no-coverage
+(node:4164) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+PASS anp-32-critic-reviewer/test/utils.test.js
+  utils/security — sanitizeInline & trimText
+    √ Happy Path: collapses whitespace and trims (28 ms)
+    √ Edge Cases: handles non-strings, zero maxLength, and truncation (1 ms)
+    √ Security: strips invisible and control characters (1 ms)
+    √ Edge Cases: counts code points, so astral characters are not over-truncated (1 ms)
+  utils/security — assertHttpsUrl & assertSecureResponseUrl
+    √ Happy Path: allows https URLs and responses without url (1 ms)
+    √ Error Handling: rejects non-https or malformed URLs (19 ms)
+  utils/coerce — toBoolean
+    √ Happy Path: preserves real booleans and numbers (5 ms)
+    √ Edge Cases: parses string checkboxes without the Boolean('false') trap (2 ms)
+    √ Edge Cases: treats an unknown non-empty label as checked (1 ms)
+  utils/coerce — normalizePromptResult
+    √ Happy Path: passes arrays through and returns null on cancel (1 ms)
+    √ Edge Cases: reads label-keyed objects by label, then by index (2 ms)
+    √ Edge Cases: wraps a lone primitive answer (1 ms)
+  utils/datetime — formatStamp & buildNoteTitle
+    √ Happy Path: formats deterministic timestamp and note title (1 ms)
+    √ Edge Cases: falls back for blank topic and invalid Date
 
-PASS anp-32-critic-reviewer/test/gemini.test.js
-  gemini API — pure helpers
-    √ Happy Path: extractText joins non-thought text parts (26 ms)
-    √ Edge Cases: isRetryable and warrantsModelFallback classify GeminiError (2 ms)
-    √ Error Handling: describeError maps status codes and promptFeedback (2 ms)
-    √ Error Handling: a block reason wins over a 403 auth message
-    √ Edge Cases: parseRetryAfter handles seconds, dates, and garbage (2 ms)
-  gemini API — generateContent & generateContentWithRetry
-    √ Happy Path: posts to Gemini with x-goog-api-key header and returns text (3 ms)
-    √ Data integrity: partial text with MAX_TOKENS is not saved silently (1 ms)
-    √ Error Handling: rejects missing apiKey, model, or prompt before fetch (15 ms)
-    √ Error Handling: maps an aborted fetch to a timeout error (1 ms)
-    √ Error Handling: bounds a stalled response body read (19 ms)
-    √ Error Handling / Regression: falls back to second model on 404 (6 ms)
-    √ Retry: retries a transient 500 and then succeeds (10 ms)
-    √ Retry: an empty response retries and can fall to the next model (15 ms)
-
+(node:12796) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
 PASS anp-32-critic-reviewer/test/constants.test.js
   constants — buildModelOptions & resolveModel
-    √ Happy Path: includes active models with default and excludes legacy models (19 ms)
+    √ Happy Path: includes active models with default and excludes legacy models (28 ms)
     √ Happy Path & Edge Cases: resolveModel accepts known models and falls back to default (1 ms)
-    √ Edge Cases: resolveModel rejects legacy models (5 ms)
+    √ Edge Cases: resolveModel rejects legacy models (1 ms)
   constants — GEMINI_FLASH_LITE_CHAIN
-    √ Happy Path: fallback chain is derived from non-legacy catalog entries (2 ms)
+    √ Happy Path: fallback chain is derived from non-legacy catalog entries (1 ms)
   constants — buildTopicInputs
-    √ Happy Path: returns topic dropdown with Custom option and optional custom text input (2 ms)
+    √ Happy Path: returns topic dropdown with Custom option and optional custom text input (3 ms)
   constants — pickRandomTopic
-    √ Happy Path: picks deterministic topic from TOPIC_POOL (2 ms)
+    √ Happy Path: picks deterministic topic from TOPIC_POOL (1 ms)
     √ Edge Cases: clamps out-of-bounds random values (1 ms)
   constants — resolveTopic
     √ Happy Path: custom input overrides selected dropdown topic (1 ms)
-    √ Happy Path: returns selected concrete topic when custom input is empty (1 ms)
-    √ Edge Cases: falls back to concrete random topic for Random Topic, Custom, or blank (4 ms)
-    √ Error Handling / Security: collapses newlines and caps custom topic length (2 ms)
+    √ Happy Path: returns selected concrete topic when custom input is empty
+    √ Edge Cases: falls back to concrete random topic for Random Topic, Custom, or blank
+    √ Error Handling / Security: collapses newlines and caps custom topic length (1 ms)
   constants — buildInputNotices
-    √ Happy Path: returns empty array when custom topic is within limit (1 ms)
-    √ Edge Cases: warns when custom topic exceeds TOPIC_MAX_LENGTH (2 ms)
+    √ Happy Path: returns empty array when custom topic is within limit (6 ms)
+    √ Edge Cases: warns when custom topic exceeds TOPIC_MAX_LENGTH (1 ms)
+    √ Edge Cases: counts Unicode code points rather than UTF-16 units for astral emojis (2 ms)
   constants — buildCriticPrompt
-    √ Happy Path: wraps topic in <topic> tags and includes selected modifiers (1 ms)
-    √ Edge Cases & Security: falls back to a concrete random topic and strips angle brackets (3 ms)
+    √ Happy Path: wraps topic in <topic> tags and includes selected modifiers (2 ms)
+    √ Edge Cases & Security: falls back to a concrete random topic and strips angle brackets (1 ms)
 
+(node:3752) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
 PASS anp-32-critic-reviewer/test/amplenote.test.js
   amplenote API — getApiKey & requireApiKey
-    √ Happy Path: trims and returns valid API key (5 ms)
+    √ Happy Path: trims and returns valid API key (62 ms)
     √ Edge Cases: returns empty string for non-string or whitespace-only settings (2 ms)
     √ Error Handling: requireApiKey alerts once and returns null when key is missing (2 ms)
   amplenote API — prompt, alert, createNote
-    √ Happy Path: delegates to app methods (4 ms)
-    √ Error Handling: throws clear error when app or method is missing (66 ms)
+    √ Happy Path: delegates to app methods (3 ms)
+    √ Error Handling: throws clear error when app or method is missing (42 ms)
   amplenote API — insertNoteContent & openNote
-    √ Happy Path: trims uuid and inserts/navigates (3 ms)
+    √ Happy Path: trims uuid and inserts/navigates (1 ms)
     √ Error Handling: throws when navigation is declined (1 ms)
     √ Error Handling / Regression: rejects missing or blank note UUID (2 ms)
 
-PASS anp-32-critic-reviewer/test/utils.test.js
-  utils/security — sanitizeInline & trimText
-    √ Happy Path: collapses whitespace and trims (2 ms)
-    √ Edge Cases: handles non-strings, zero maxLength, and truncation (1 ms)
-    √ Security: strips invisible and control characters (1 ms)
-    √ Edge Cases: counts code points, so astral characters are not over-truncated (41 ms)
-  utils/security — assertHttpsUrl & assertSecureResponseUrl
-    √ Happy Path: allows https URLs and responses without url (1 ms)
-    √ Error Handling: rejects non-https or malformed URLs (124 ms)
-  utils/coerce — toBoolean
-    √ Happy Path: preserves real booleans and numbers (9 ms)
-    √ Edge Cases: parses string checkboxes without the Boolean('false') trap (1 ms)
-    √ Edge Cases: treats an unknown non-empty label as checked (2 ms)
-  utils/coerce — normalizePromptResult
-    √ Happy Path: passes arrays through and returns null on cancel (1 ms)
-    √ Edge Cases: reads label-keyed objects by label, then by index (3 ms)
-    √ Edge Cases: wraps a lone primitive answer (1 ms)
-  utils/datetime — formatStamp & buildNoteTitle
-    √ Happy Path: formats deterministic timestamp and note title (2 ms)
-    √ Edge Cases: falls back for blank topic and invalid Date (9 ms)
+PASS anp-32-critic-reviewer/test/critic-reviewer.test.js
+  critic-reviewer entry & runCriticReview
+    √ Happy Path: exports AI Critic Reviewer appOption and creates + opens formatted note (14 ms)
+    √ Happy Path: custom topic overrides dropdown and emits truncation notice when oversized (2 ms)
+    √ Edge Cases: exits early on missing API key or cancelled prompt (1 ms)
+    √ Error Handling: alerts user when Gemini fails or note creation fails (1 ms)
+    √ Happy Path: parses string checkbox values without the Boolean('false') trap (1 ms)
+    √ Edge Cases: accepts a label-keyed object prompt result (1 ms)
+    √ Data integrity: saves a visible truncation note for MAX_TOKENS output (1 ms)
+    √ Error Handling: alerts when the note cannot be created (1 ms)
+    √ Error Handling: alerts when writing content into the new note fails (2 ms)
+    √ Error Handling: alerts when the saved note cannot be opened (2 ms)
+
+PASS anp-32-critic-reviewer/test/gemini.test.js
+  gemini API — pure helpers
+    √ Happy Path: extractText joins non-thought text parts (2 ms)
+    √ Edge Cases: isRetryable and warrantsModelFallback classify GeminiError (1 ms)
+    √ Error Handling: describeError maps status codes and promptFeedback (3 ms)
+    √ Error Handling: a block reason wins over a 403 auth message (1 ms)
+    √ Edge Cases: parseRetryAfter handles seconds, dates, and garbage (1 ms)
+  gemini API — generateContent & generateContentWithRetry
+    √ Happy Path: posts to Gemini with x-goog-api-key header and returns text (2 ms)
+    √ Data integrity: partial text with MAX_TOKENS is not saved silently (1 ms)
+    √ Error Handling: rejects missing apiKey, model, or prompt before fetch (14 ms)
+    √ Error Handling: maps an aborted fetch to a timeout error (1 ms)
+    √ Error Handling: bounds a stalled response body read (18 ms)
+    √ Error Handling / Regression: falls back to second model on 404 (2 ms)
+    √ Retry: retries a transient 500 and then succeeds (13 ms)
+    √ Retry: an empty response retries and can fall to the next model (15 ms)
 
 Test Suites: 5 passed, 5 total
-Tests:       60 passed, 60 total
+Tests:       61 passed, 61 total
 Snapshots:   0 total
-Time:        4.99 s
+Time:        3.591 s, estimated 4 s
 Ran all test suites matching /anp-32-critic-reviewer\\test/i.

@@ -119,6 +119,11 @@ describe("constants — buildInputNotices", () => {
     expect(notices).toHaveLength(1);
     expect(notices[0]).toContain(String(TOPIC_MAX_LENGTH));
   });
+
+  test("Edge Cases: counts Unicode code points rather than UTF-16 units for astral emojis", () => {
+    expect(buildInputNotices("💡".repeat(150))).toEqual([]);
+    expect(buildInputNotices("💡".repeat(201))).toHaveLength(1);
+  });
 });
 
 describe("constants — buildCriticPrompt", () => {
