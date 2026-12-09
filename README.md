@@ -2,6 +2,8 @@
 
 Amplenote plugin that generates AI-powered critical reviews and devil's advocate analyses using Google Gemini.
 
+> 🚀 **1-Click Install**: [Amplenote Plugin Directory](https://www.amplenote.com/plugins/geWbC3Cpfacy3Z2G6odvBELW) · 🎥 **Video Walkthrough**: [Watch on YouTube](https://youtu.be/-jxzHoPgcd0)
+>
 > 📄 **Technical details**: [CODE_DOCUMENTATION.md](CODE_DOCUMENTATION.md) · **Design rationale**: [DESIGN_PHILOSOPHY.md](DESIGN_PHILOSOPHY.md) · **Security audit**: [SECURITY.md](SECURITY.md) · **Code audit**: [ds.md](ds.md)
 
 | Command | Type | What it does |
@@ -9,6 +11,12 @@ Amplenote plugin that generates AI-powered critical reviews and devil's advocate
 | **AI Critic Reviewer** | `appOption` | Prompts for a Gemini model, topic (dropdown or custom topic), and review style options, then creates and opens a formatted critique note tagged `-reports/-critics`. |
 
 ## Quick Start & Install
+
+### Option 1 — 1-Click Install (Recommended)
+
+Install directly from the [Amplenote Plugin Directory](https://www.amplenote.com/plugins/geWbC3Cpfacy3Z2G6odvBELW), or watch the [YouTube walkthrough](https://youtu.be/-jxzHoPgcd0) for a guided tour.
+
+### Option 2 — Manual Install
 
 1. Create a plugin note in Amplenote (e.g. **Critic Reviewer Plugin**).
 2. Add a metadata table at the top of the note:
