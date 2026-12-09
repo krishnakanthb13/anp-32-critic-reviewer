@@ -1,0 +1,22 @@
+TEST REPORT — Critic Reviewer (anp-32-critic-reviewer)
+Date: 2026-12-09
+
+Metric               Result
+-------------------  ----------------------------
+Total test suites    5 PASS
+Total tests          38
+Passed               38 PASS
+Failed               0
+Skipped              0
+Confidence Score     10/10
+Regression Coverage  Yes
+
+Test Suite Breakdown:
+- test/constants.test.js        (13 tests) — PASS
+- test/amplenote.test.js        (8 tests)  — PASS
+- test/utils.test.js            (7 tests)  — PASS
+- test/gemini.test.js           (6 tests)  — PASS
+- test/critic-reviewer.test.js  (4 tests)  — PASS
+
+Execution Time: 12.267 s
+Raw Log: test/critic-reviewer.test.log
