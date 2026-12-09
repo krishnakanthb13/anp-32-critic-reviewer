@@ -1,0 +1,20 @@
+{
+  "name": "anp-32-critic-reviewer",
+  "version": "0.0.1",
+  "description": "Critic Reviewer - Amplenote plugin for AI-powered critical reviews and devil's advocate analysis using Gemini.",
+  "main": "critic-reviewer.js",
+  "type": "module",
+  "scripts": {
+    "build": "npm --prefix .. run build 32",
+    "test": "node --experimental-vm-modules ../node_modules/jest/bin/jest.js test/"
+  },
+  "keywords": [
+    "amplenote",
+    "plugin",
+    "critic-reviewer",
+    "gemini",
+    "ai"
+  ],
+  "author": "Krishna Kanth B",
+  "license": "GPL-3.0-or-later"
+}
