@@ -6,12 +6,24 @@ function sanitizeInline(value, maxLength = 500) {
   if (typeof value !== "string") return "";
   if (maxLength <= 0) return "";
   const cleaned = value.replace(INVISIBLE_CHARS, "").replace(UNSAFE_CHARS, " ").replace(/\s+/g, " ").trim();
-  if (cleaned.length <= maxLength) return cleaned;
-  const truncated = Array.from(cleaned).slice(0, Math.max(0, maxLength - 1)).join("");
+  const codePoints = Array.from(cleaned);
+  if (codePoints.length <= maxLength) return cleaned;
+  const truncated = codePoints.slice(0, Math.max(0, maxLength - 1)).join("");
   return `${truncated.trimEnd()}\u2026`;
 }
 function trimText(value) {
   return typeof value === "string" ? value.trim() : "";
+}
+function assertHttpsUrl(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Refusing to call the provider with a malformed URL.");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new Error("Refusing to call the provider over an insecure (non-HTTPS) URL.");
+  }
 }
 function assertSecureResponseUrl(response) {
   const finalUrl = response?.url;
@@ -78,14 +90,19 @@ function buildModelOptions() {
 }
 function resolveModel(raw) {
   const candidate = typeof raw === "string" ? raw.trim() : "";
-  return GEMINI_MODELS.some((model) => model.value === candidate) ? candidate : DEFAULT_GEMINI_MODEL;
+  return GEMINI_MODELS.some((model) => !model.legacy && model.value === candidate) ? candidate : DEFAULT_GEMINI_MODEL;
 }
-var GEMINI_FLASH_LITE_CHAIN = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"];
+var DERIVED_FLASH_LITE_CHAIN = GEMINI_MODELS.filter(
+  (model) => !model.legacy && model.value.includes("flash-lite")
+).map((model) => model.value);
+var GEMINI_FLASH_LITE_CHAIN = DERIVED_FLASH_LITE_CHAIN.length ? DERIVED_FLASH_LITE_CHAIN : [DEFAULT_GEMINI_MODEL];
 var GEMINI_RETRY_ATTEMPTS = 2;
 var GEMINI_RETRY_DELAY_MS = 800;
+var GEMINI_MAX_RETRY_DELAY_MS = 15e3;
 var GEMINI_TEMPERATURE = 0.7;
 var GEMINI_MAX_OUTPUT_TOKENS = 4096;
 var GEMINI_TIMEOUT_MS = 45e3;
+var GEMINI_TOTAL_TIMEOUT_MS = 9e4;
 var AI_DISCLAIMER = "AI Reviewer Critic to start with. Disclaimer: Please be aware that humans may review or read any shared content to ensure compliance, quality, and accuracy in accordance with Gemini's policies.";
 var STATUS_MESSAGES = {
   cancelled: "Operation has been cancelled. Tata! Bye Bye! Cya!",
@@ -157,8 +174,9 @@ function buildInputNotices(custom) {
   return notices;
 }
 function buildCriticPrompt(params = {}) {
-  const { topic, keepSimple = false, brainStorm = false, multiLevel = false } = params ?? {};
-  const safeTopic = String(topic ?? "").replace(/[<>]/g, "").trim() || DEFAULT_TOPIC;
+  const { topic, keepSimple = false, brainStorm = false, multiLevel = false, random = Math.random } = params ?? {};
+  const cleanedTopic = String(topic ?? "").replace(/[<>]/g, "").trim();
+  const safeTopic = cleanedTopic || pickRandomTopic(random);
   const modifiers = [
     keepSimple ? "Note: Keep it short and simple!" : "",
     brainStorm ? "Note: Add a Brainstorm the Idea!" : "",
@@ -222,6 +240,7 @@ async function openNote(app, uuid) {
 
 // anp-32-critic-reviewer/lib/api/gemini.js
 var RETRYABLE_STATUSES = /* @__PURE__ */ new Set([0, 429, 500, 502, 503, 504]);
+var TRUNCATION_REASONS = /* @__PURE__ */ new Set(["MAX_TOKENS", "SAFETY", "RECITATION"]);
 var GeminiError = class extends Error {
   /**
    * @param {string} message - User-facing message.
@@ -235,6 +254,18 @@ var GeminiError = class extends Error {
     this.retryable = retryable;
   }
 };
+function parseRetryAfter(value) {
+  if (typeof value !== "string" || !value.trim()) return void 0;
+  const trimmed = value.trim();
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds)) {
+    if (seconds <= 0) return 0;
+    return Math.min(seconds * 1e3, GEMINI_MAX_RETRY_DELAY_MS);
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isNaN(dateMs)) return void 0;
+  return Math.min(Math.max(0, dateMs - Date.now()), GEMINI_MAX_RETRY_DELAY_MS);
+}
 function isRetryable(err) {
   if (!(err instanceof GeminiError)) return false;
   return err.retryable === void 0 ? RETRYABLE_STATUSES.has(err.status) : err.retryable;
@@ -251,19 +282,26 @@ function extractText(data) {
 function describeError(status, data) {
   const apiMessage = sanitizeInline(data?.error?.message, ERROR_MESSAGE_MAX_LENGTH);
   const blocked = sanitizeInline(data?.promptFeedback?.blockReason, ERROR_MESSAGE_MAX_LENGTH);
+  if (blocked) {
+    return `Gemini blocked this request (${blocked}). Try a different topic.`;
+  }
   if (status === 401 || status === 403) {
     return 'Gemini rejected the API key. Check the "Gemini API Key" setting in the plugin note.';
   }
   if (status === 429) {
     return "Gemini rate limit reached. Wait a moment or switch to a model with a higher free-tier limit.";
   }
-  if (blocked) {
-    return `Gemini blocked this request (${blocked}). Try a different topic.`;
-  }
   if (apiMessage) {
     return `Gemini error ${status}: ${apiMessage}`;
   }
   return `Gemini request failed with status ${status}.`;
+}
+function applyFinishReason(text, finishReason) {
+  if (!text || !TRUNCATION_REASONS.has(finishReason)) return text;
+  const note = finishReason === "MAX_TOKENS" ? "_Note: Gemini stopped early after hitting the output token limit, so this review may be incomplete._" : `_Note: Gemini stopped this response early (${finishReason}), so this review may be incomplete._`;
+  return `${text}
+
+> ${note}`;
 }
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -273,6 +311,13 @@ function timeoutError(timeoutMs) {
     `Gemini did not respond within ${Math.round(timeoutMs / 1e3)}s. Try again or pick a faster model.`,
     504
   );
+}
+function withTimeout(promise, timeoutMs, onTimeout) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(onTimeout()), timeoutMs);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 function classifyEmptyResponse(data) {
   const reason = sanitizeInline(data?.candidates?.[0]?.finishReason, ERROR_MESSAGE_MAX_LENGTH);
@@ -311,17 +356,25 @@ async function generateContent({
     throw new GeminiError("No prompt provided for Gemini generation.", 400);
   }
   const url = `${GEMINI_BASE_URL}/models/${encodeURIComponent(model)}:generateContent`;
+  assertHttpsUrl(url);
   const generationConfig = { temperature, maxOutputTokens };
   const safeTimeoutMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : GEMINI_TIMEOUT_MS;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), safeTimeoutMs);
+  const startedAt = Date.now();
+  let controller = null;
+  let timer = null;
   try {
+    if (typeof AbortController === "function") {
+      controller = new AbortController();
+      timer = setTimeout(() => controller.abort(), safeTimeoutMs);
+    }
     let response;
     try {
       response = await fetch(url, {
         method: "POST",
+        redirect: "follow",
         headers: {
           "Content-Type": "application/json",
+          Accept: "application/json",
           "x-goog-api-key": apiKey
         },
         body: JSON.stringify({
@@ -329,7 +382,7 @@ async function generateContent({
           safetySettings: GEMINI_SAFETY_SETTINGS,
           generationConfig
         }),
-        signal: controller.signal
+        signal: controller ? controller.signal : void 0
       });
     } catch (err) {
       if (err?.name === "AbortError") throw timeoutError(safeTimeoutMs);
@@ -343,13 +396,20 @@ async function generateContent({
     }
     let data = null;
     try {
-      data = await response.json();
+      const remaining = Math.max(1, safeTimeoutMs - (Date.now() - startedAt));
+      data = await withTimeout(response.json(), remaining, () => timeoutError(safeTimeoutMs));
     } catch (err) {
       if (err?.name === "AbortError") throw timeoutError(safeTimeoutMs);
+      if (err instanceof GeminiError) throw err;
       data = null;
     }
     if (!response.ok) {
-      throw new GeminiError(describeError(response.status, data), response.status);
+      const error = new GeminiError(describeError(response.status, data), response.status);
+      if (response.status === 429) {
+        const retryAfterMs = parseRetryAfter(response.headers?.get?.("retry-after"));
+        if (retryAfterMs !== void 0) error.retryAfterMs = retryAfterMs;
+      }
+      throw error;
     }
     if (data?.promptFeedback?.blockReason) {
       throw new GeminiError(describeError(response.status, data), response.status);
@@ -359,32 +419,53 @@ async function generateContent({
       const { message, retryable } = classifyEmptyResponse(data);
       throw new GeminiError(message, response.status, retryable);
     }
-    return text;
+    return applyFinishReason(text, data?.candidates?.[0]?.finishReason);
   } finally {
-    clearTimeout(timer);
+    if (timer) clearTimeout(timer);
   }
 }
 async function generateContentWithRetry({
   models = GEMINI_FLASH_LITE_CHAIN,
   attempts = GEMINI_RETRY_ATTEMPTS,
   retryDelayMs = GEMINI_RETRY_DELAY_MS,
+  totalTimeoutMs = GEMINI_TOTAL_TIMEOUT_MS,
   ...params
 }) {
   if (!Array.isArray(models) || !models.length) {
     throw new GeminiError("No Gemini models configured.", 0);
   }
+  const perAttemptTimeoutMs = Number.isFinite(params.timeoutMs) && params.timeoutMs > 0 ? params.timeoutMs : GEMINI_TIMEOUT_MS;
+  const effectiveTotalMs = Number.isFinite(totalTimeoutMs) && totalTimeoutMs > 0 ? totalTimeoutMs : GEMINI_TOTAL_TIMEOUT_MS;
+  const deadline = Date.now() + effectiveTotalMs;
   let lastError = null;
+  let deadlineHit = false;
   for (const model of models) {
+    if (deadlineHit) break;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        lastError = new GeminiError(
+          `Gemini did not respond within ${Math.round(effectiveTotalMs / 1e3)}s across all models.`,
+          504
+        );
+        deadlineHit = true;
+        break;
+      }
       try {
-        const text = await generateContent({ ...params, model });
+        const text = await generateContent({
+          ...params,
+          model,
+          timeoutMs: Math.min(perAttemptTimeoutMs, remaining)
+        });
         return { text, modelUsed: model };
       } catch (err) {
         lastError = err;
         if (warrantsModelFallback(err)) break;
         if (!isRetryable(err)) throw err;
         if (attempt < attempts) {
-          await delay(retryDelayMs * attempt);
+          const retryAfterMs = Number.isFinite(err?.retryAfterMs) ? err.retryAfterMs : 0;
+          const wait = Math.min(Math.max(retryDelayMs * attempt, retryAfterMs), GEMINI_MAX_RETRY_DELAY_MS);
+          await delay(wait);
         }
       }
     }
@@ -409,6 +490,35 @@ function buildNoteTitle(topic, fallback = DEFAULT_TOPIC, date = /* @__PURE__ */ 
   return `${subject} \u2014 ${formatStamp(date)}`;
 }
 
+// anp-32-critic-reviewer/lib/utils/coerce.js
+var TRUE_TOKENS = /* @__PURE__ */ new Set(["true", "1", "yes", "on", "checked"]);
+var FALSE_TOKENS = /* @__PURE__ */ new Set(["", "false", "0", "no", "off", "unchecked"]);
+function toBoolean(value) {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) && value !== 0;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (TRUE_TOKENS.has(normalized)) return true;
+    if (FALSE_TOKENS.has(normalized)) return false;
+    return normalized.length > 0;
+  }
+  return Boolean(value);
+}
+function normalizePromptResult(result, inputs = []) {
+  if (result === null || result === void 0) return null;
+  if (Array.isArray(result)) return result;
+  if (typeof result === "object") {
+    return inputs.map((input, index) => {
+      const label = input?.label;
+      if (label && Object.prototype.hasOwnProperty.call(result, label)) {
+        return result[label];
+      }
+      return result[index];
+    });
+  }
+  return [result];
+}
+
 // anp-32-critic-reviewer/lib/features/criticReview.js
 async function alertFailure(app, summary, err) {
   const detail = sanitizeInline(err?.message, ERROR_MESSAGE_MAX_LENGTH);
@@ -417,28 +527,28 @@ async function alertFailure(app, summary, err) {
 ${detail}` : summary, { preface: PLUGIN_NAME });
 }
 async function collectOptions(app) {
-  const result = await prompt(app, AI_DISCLAIMER, {
-    inputs: [
-      {
-        label: "Gemini Model variants",
-        type: "select",
-        options: buildModelOptions(),
-        value: DEFAULT_GEMINI_MODEL
-      },
-      ...buildTopicInputs(),
-      { label: "Keep It Simple (Default: Extensive!)", type: "checkbox" },
-      { label: "Brainstorm the Details", type: "checkbox" },
-      { label: "Multi-level Explanation", type: "checkbox" }
-    ]
-  });
-  if (!Array.isArray(result)) return null;
-  const [model, selectedTopic, customTopic, keepSimple, brainStorm, multiLevel] = result;
+  const inputs = [
+    {
+      label: "Gemini Model variants",
+      type: "select",
+      options: buildModelOptions(),
+      value: DEFAULT_GEMINI_MODEL
+    },
+    ...buildTopicInputs(),
+    { label: "Keep It Simple (Default: Extensive!)", type: "checkbox" },
+    { label: "Brainstorm the Details", type: "checkbox" },
+    { label: "Multi-level Explanation", type: "checkbox" }
+  ];
+  const result = await prompt(app, AI_DISCLAIMER, { inputs });
+  const values = normalizePromptResult(result, inputs);
+  if (!values) return null;
+  const [model, selectedTopic, customTopic, keepSimple, brainStorm, multiLevel] = values;
   return {
     model: resolveModel(model),
     topic: resolveTopic(selectedTopic, customTopic),
-    keepSimple: Boolean(keepSimple),
-    brainStorm: Boolean(brainStorm),
-    multiLevel: Boolean(multiLevel),
+    keepSimple: toBoolean(keepSimple),
+    brainStorm: toBoolean(brainStorm),
+    multiLevel: toBoolean(multiLevel),
     notices: buildInputNotices(customTopic)
   };
 }
@@ -465,6 +575,16 @@ function formatCriticNote(body, meta = {}) {
 ${metadata}`;
 }
 async function runCriticReview(app) {
+  try {
+    await runCriticReviewFlow(app);
+  } catch (err) {
+    try {
+      await alertFailure(app, "Critic review could not complete.", err);
+    } catch {
+    }
+  }
+}
+async function runCriticReviewFlow(app) {
   const apiKey = await requireApiKey(app);
   if (!apiKey) return;
   let options;

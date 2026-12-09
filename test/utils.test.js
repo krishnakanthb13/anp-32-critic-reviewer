@@ -1,6 +1,7 @@
 import { DEFAULT_TOPIC } from "../lib/constants.js";
 import { buildNoteTitle, formatStamp } from "../lib/utils/datetime.js";
-import { assertSecureResponseUrl, sanitizeInline, trimText } from "../lib/utils/security.js";
+import { normalizePromptResult, toBoolean } from "../lib/utils/coerce.js";
+import { assertHttpsUrl, assertSecureResponseUrl, sanitizeInline, trimText } from "../lib/utils/security.js";
 
 describe("utils/security — sanitizeInline & trimText", () => {
   test("Happy Path: collapses whitespace and trims", () => {
@@ -19,17 +20,78 @@ describe("utils/security — sanitizeInline & trimText", () => {
   test("Security: strips invisible and control characters", () => {
     expect(sanitizeInline("a\u200Bb\u0007c\u202Ed")).toBe("ab c d");
   });
+
+  test("Edge Cases: counts code points, so astral characters are not over-truncated", () => {
+    const emoji = "😀".repeat(150);
+    expect(sanitizeInline(emoji, 200)).toBe(emoji);
+
+    const truncated = sanitizeInline(emoji, 100);
+    expect(Array.from(truncated).length).toBeLessThanOrEqual(100);
+    expect(truncated.endsWith("…")).toBe(true);
+  });
 });
 
-describe("utils/security — assertSecureResponseUrl", () => {
+describe("utils/security — assertHttpsUrl & assertSecureResponseUrl", () => {
   test("Happy Path: allows https URLs and responses without url", () => {
+    expect(() => assertHttpsUrl("https://generativelanguage.googleapis.com/v1beta")).not.toThrow();
     expect(() => assertSecureResponseUrl({ url: "https://generativelanguage.googleapis.com/v1beta" })).not.toThrow();
     expect(() => assertSecureResponseUrl({})).not.toThrow();
   });
 
   test("Error Handling: rejects non-https or malformed URLs", () => {
+    expect(() => assertHttpsUrl("http://example.com")).toThrow("insecure");
+    expect(() => assertHttpsUrl("not-a-url")).toThrow("malformed");
     expect(() => assertSecureResponseUrl({ url: "http://example.com" })).toThrow("insecure");
     expect(() => assertSecureResponseUrl({ url: "not-a-url" })).toThrow("malformed");
+  });
+});
+
+describe("utils/coerce — toBoolean", () => {
+  test("Happy Path: preserves real booleans and numbers", () => {
+    expect(toBoolean(true)).toBe(true);
+    expect(toBoolean(false)).toBe(false);
+    expect(toBoolean(1)).toBe(true);
+    expect(toBoolean(0)).toBe(false);
+  });
+
+  test("Edge Cases: parses string checkboxes without the Boolean('false') trap", () => {
+    expect(toBoolean("false")).toBe(false);
+    expect(toBoolean("0")).toBe(false);
+    expect(toBoolean("off")).toBe(false);
+    expect(toBoolean("")).toBe(false);
+    expect(toBoolean("true")).toBe(true);
+    expect(toBoolean("on")).toBe(true);
+    expect(toBoolean("  checked  ")).toBe(true);
+  });
+
+  test("Edge Cases: treats an unknown non-empty label as checked", () => {
+    expect(toBoolean("Keep It Simple (Default: Extensive!)")).toBe(true);
+    expect(toBoolean(undefined)).toBe(false);
+    expect(toBoolean(null)).toBe(false);
+  });
+});
+
+describe("utils/coerce — normalizePromptResult", () => {
+  const inputs = [
+    { label: "Model" },
+    { label: "Topic" },
+    { label: "Keep" }
+  ];
+
+  test("Happy Path: passes arrays through and returns null on cancel", () => {
+    const values = ["a", "b", true];
+    expect(normalizePromptResult(values, inputs)).toBe(values);
+    expect(normalizePromptResult(null, inputs)).toBeNull();
+    expect(normalizePromptResult(undefined, inputs)).toBeNull();
+  });
+
+  test("Edge Cases: reads label-keyed objects by label, then by index", () => {
+    expect(normalizePromptResult({ Model: "m", Topic: "t", Keep: true }, inputs)).toEqual(["m", "t", true]);
+    expect(normalizePromptResult({ 0: "m", 1: "t", 2: false }, inputs)).toEqual(["m", "t", false]);
+  });
+
+  test("Edge Cases: wraps a lone primitive answer", () => {
+    expect(normalizePromptResult(true, [{ label: "Only" }])).toEqual([true]);
   });
 });
 
