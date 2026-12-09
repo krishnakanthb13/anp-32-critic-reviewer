@@ -1,0 +1,155 @@
+# Code Audit & Remediation — `anp-32-critic-reviewer`
+
+**Status:** ✅ **COMPLETED** — all findings addressed.
+**Original audit date:** 2026-12-09
+**Remediation date:** 2026-12-09
+**Scope:** `critic-reviewer.js`, `lib/**/*.js`, `test/**`, `build/critic-reviewer.compiled.js`, docs
+
+---
+
+## Verification (post-remediation)
+
+| Check | Result |
+| :--- | :--- |
+| Jest (`anp-32-critic-reviewer/test`) | ✅ **5 suites / 60 tests pass** (was 38) |
+| `eslint` (`critic-reviewer.js` + `lib/`) | ✅ clean |
+| `prettier --check` (entry, `lib/**`, `test/**`) | ✅ clean |
+| Bundle rebuilt (`node esbuild.js 32`) | ✅ `build/critic-reviewer.compiled.js` (~24 KB, was ~19 KB) |
+| Bundle ↔ source sync | ✅ new symbols present (`toBoolean`, `normalizePromptResult`, `parseRetryAfter`, `GEMINI_TOTAL_TIMEOUT_MS`, `assertHttpsUrl`, `applyFinishReason`) |
+| Test records (`*.log`, `*.md`, `*.txt`) | ✅ kept + refreshed to the 60-test run |
+
+---
+
+## Remediation status
+
+| # | Severity | Finding | Status | Resolution |
+| :- | :--- | :--- | :--- | :--- |
+| 1 | 🔴 High | Synthetic/unverified model IDs | ✅ Fixed (verify note) | Fallback chain derived from non-legacy catalog; legacy IDs rejected; docs require live verification |
+| 2 | 🟠 Medium | Truncated generations saved silently | ✅ Fixed | Visible "_review may be incomplete_" note appended on `MAX_TOKENS`/`SAFETY`/`RECITATION` |
+| 3 | 🟠 Medium | `Boolean()` checkbox trap | ✅ Fixed | New `toBoolean()` parser (string-safe) |
+| 4 | 🟠 Medium | Non-array prompt result treated as cancel | ✅ Fixed | New `normalizePromptResult()` (array/object/primitive; only `null` cancels) |
+| 5 | 🟠 Medium | Unbounded retry budget (~4.5 min) | ✅ Fixed | `GEMINI_TOTAL_TIMEOUT_MS` (90 s) deadline + per-attempt timeout clamp |
+| 6 | 🟡 Low | UTF-16 vs code-point sanitize mismatch | ✅ Fixed | `sanitizeInline()` measures/truncates on code points |
+| 7 | 🟡 Low | `AbortController` outside `try/finally` | ✅ Fixed | Guarded construction, cleared in `finally`, bounded body read via `withTimeout()` |
+| 8 | 🟡 Low | Post-hoc HTTPS redirect guard | ✅ Mitigated + documented | Request URL enforced via `assertHttpsUrl()`; redirect guard documented as defense-in-depth |
+| 9 | 🟡 Low | `describeError` hides block reason on 403 | ✅ Fixed | Block reason checked before 401/403 |
+| 10 | 🟡 Low | Unwrapped `alert` → unhandled rejection | ✅ Fixed | `runCriticReview()` safety-net wrapper |
+| 11 | 🟡 Low | Literal "Random Topic" prompt fallback | ✅ Fixed | Empty topic falls back to a concrete random pool topic |
+| 12 | 🟢 Info | Generated test artifacts committed | ✅ Addressed (kept) | Records retained and refreshed to the current 60-test run; `.gitignore` intentionally skipped per request |
+| 13 | 🟢 Info | Test coverage gaps | ✅ Fixed | Added 22 tests (38 → 60) |
+| 14 | 🟢 Info | Minor (collision, `Retry-After`, metadata) | ✅ Addressed | `Retry-After` honored; README collision claim corrected; `Accept` header added; rest documented |
+
+---
+
+## Detailed changes
+
+### 1. Model catalog (`lib/constants.js`)
+- `GEMINI_FLASH_LITE_CHAIN` is now **derived** from `GEMINI_MODELS` (non-legacy, `flash-lite` entries) with a default fallback, so it can never drift from the catalog.
+- `resolveModel()` now **rejects legacy** entries (`legacy: true`) in addition to unknown IDs.
+- README/SECURITY now explicitly state that IDs are staging configuration data and must be verified against `GET /v1beta/models` before shipping.
+
+### 2. Truncation transparency (`lib/api/gemini.js`)
+- Added `applyFinishReason(text, finishReason)`: when partial text exists and `finishReason` is `MAX_TOKENS`/`SAFETY`/`RECITATION`, a visible blockquote note is appended instead of silently returning a cut-off critique.
+
+### 3. Checkbox coercion (`lib/utils/coerce.js`, `lib/features/criticReview.js`)
+- New `toBoolean()` treats `"false"`, `"0"`, `"off"`, `""`, `"no"`, `"unchecked"` as `false`; `"true"`, `"1"`, `"on"`, `"yes"`, `"checked"` as `true`; unknown non-empty labels (e.g., a host echoing the label) as `true`.
+- `collectOptions()` now uses `toBoolean()` for all three flags.
+
+### 4. Prompt-result shape (`lib/utils/coerce.js`, `lib/features/criticReview.js`)
+- New `normalizePromptResult(result, inputs)` handles arrays, label-keyed objects (with positional fallback), and lone primitives; returns `null` **only** for a real cancellation.
+- `collectOptions()` builds the `inputs` array once and normalizes the response against it.
+
+### 5. Bounded retry (`lib/api/gemini.js`, `lib/constants.js`)
+- New `GEMINI_TOTAL_TIMEOUT_MS = 90000`, `GEMINI_MAX_RETRY_DELAY_MS = 15000`.
+- `generateContentWithRetry()` tracks a shared deadline, clamps each attempt's `timeoutMs` to the remaining budget, and stops cleanly with a timeout error when exhausted.
+- `429` responses now honor `Retry-After` (via `parseRetryAfter()`, clamped) when computing backoff.
+
+### 6. Sanitizer units (`lib/utils/security.js`)
+- `sanitizeInline()` converts to code points once and uses that count for both the bounds check and truncation, so astral characters (emoji) are not over-truncated.
+
+### 7. Abort handling (`lib/api/gemini.js`)
+- `AbortController` is created only when available and always cleared in `finally`.
+- The response body read is bounded by `withTimeout(response.json(), remaining, …)`, so a runtime that ignores abort mid-body cannot hang the request.
+
+### 8. Transport hardening (`lib/utils/security.js`, `lib/api/gemini.js`)
+- Added `assertHttpsUrl(url)`, called before `fetch` in `generateContent()`.
+- `assertSecureResponseUrl()` remains a documented post-fetch defense-in-depth check (fetch has already followed redirects).
+
+### 9. Error ordering (`lib/api/gemini.js`)
+- `describeError()` now reports a concrete `promptFeedback.blockReason` before the generic 401/403 API-key message.
+
+### 10. Unhandled rejections (`lib/features/criticReview.js`)
+- `runCriticReview()` is now a thin safety net around `runCriticReviewFlow()`; it catches any escaped error and makes a best-effort sanitized alert, swallowing a failing alert.
+
+### 11. Prompt fallback (`lib/constants.js`)
+- `buildCriticPrompt()` falls back to `pickRandomTopic(random)` (injectable for tests) when the cleaned topic is empty, never the literal `"Random Topic"`.
+
+### 12. Test records retained and refreshed
+- Kept `test/critic-reviewer.test.log`, `test/critic-reviewer.test.md`, and `test/critic-reviewer.test.txt` in the repo.
+- Regenerated the `.log` from a real `--verbose` run and updated `.md`/`.txt` to the current **60-test / 5-suite** result (constants 15, gemini 13, utils 14, amplenote 8, critic-reviewer 10).
+- No `.gitignore` was added (skipped per request).
+
+### 14. Minor items
+- `Retry-After` honored (`parseRetryAfter()`).
+- `Accept: application/json` request header added.
+- README "never collide" corrected to "runs more than one second apart never share a title".
+- Metadata topic interpolation left as-is: topics are single-line after `sanitizeInline()`, so a mid-line `>` cannot start a new blockquote.
+
+---
+
+## Tests added (38 → 60)
+
+- **`test/constants.test.js`**: legacy-model rejection, derived-chain integrity, concrete-topic prompt fallback.
+- **`test/gemini.test.js`**: truncation note for `MAX_TOKENS`, block-reason-vs-403 ordering, `parseRetryAfter` (seconds/date/garbage/cap), aborted-fetch timeout, stalled-body timeout, retry-on-500-then-success, empty-response retry/fallback.
+- **`test/utils.test.js`**: astral-character sanitize, `assertHttpsUrl`, `toBoolean` (booleans/numbers/strings/unknown labels), `normalizePromptResult` (arrays/null/label objects/index objects/primitive).
+- **`test/critic-reviewer.test.js`**: string checkbox parsing, label-keyed object result, truncation note in saved markdown, note-creation failure, content-insert failure, navigation failure.
+
+The empty-topic `buildCriticPrompt` assertions were updated to reflect the concrete random fallback.
+
+---
+
+## Files changed
+
+| File | Change |
+| :--- | :--- |
+| `lib/constants.js` | Derived chain, legacy filter, retry/deadline constants, random prompt fallback |
+| `lib/api/gemini.js` | Truncation note, error ordering, abort guard + body timeout, HTTPS check, `Retry-After`, total deadline, `Accept` header |
+| `lib/utils/security.js` | Code-point sanitize, `assertHttpsUrl` |
+| `lib/utils/coerce.js` | **New** — `toBoolean`, `normalizePromptResult` |
+| `lib/features/criticReview.js` | Coercion-aware `collectOptions`, safety-net wrapper |
+| `test/constants.test.js` | New/updated tests |
+| `test/gemini.test.js` | New tests |
+| `test/utils.test.js` | New tests |
+| `test/critic-reviewer.test.js` | New tests |
+| `build/critic-reviewer.compiled.js` | Rebuilt |
+| `README.md` | Behavior, model-catalog warning, test/bundle counts |
+| `CODE_DOCUMENTATION.md` | Module specs updated |
+| `DESIGN_PHILOSOPHY.md` | Boundary/timeout/coercion notes |
+| `SECURITY.md` | Re-audited (18 passed) |
+| `test/critic-reviewer.test.{log,md,txt}` | Refreshed to the current 60-test run |
+| `ds.md` | This completion report |
+
+---
+
+## Accepted / residual notes
+
+1. **Model IDs still require live verification.** They cannot be validated offline; the code now degrades safely (tries once, skips, then alerts) and the docs call out the verification step. If this catalog is meant to be real, update it from `GET /v1beta/models`.
+2. **Redirect guard is inherently post-hoc.** With `fetch` following redirects, the guard can only stop reading an insecure final response body; `assertHttpsUrl()` now prevents starting on a non-HTTPS URL. This is documented rather than over-engineered to a fragile `redirect: "manual"` flow.
+3. **Same-second title collision** remains theoretically possible (requires two full runs within one second). Documented; not a correctness or data-loss issue.
+
+---
+
+## Verification commands
+
+```powershell
+# Tests
+$env:NODE_OPTIONS="--experimental-vm-modules"; node node_modules/jest/bin/jest.js anp-32-critic-reviewer/test --silent
+# → Test Suites: 5 passed; Tests: 60 passed
+
+# Lint / format
+npx eslint "anp-32-critic-reviewer/critic-reviewer.js" "anp-32-critic-reviewer/lib/"
+npx prettier --check "anp-32-critic-reviewer/critic-reviewer.js" "anp-32-critic-reviewer/lib/**/*.js" "anp-32-critic-reviewer/test/**/*.js"
+
+# Bundle
+node esbuild.js 32
+```

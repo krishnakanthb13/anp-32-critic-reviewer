@@ -18,9 +18,13 @@ The initial version loaded `@google/generative-ai` at runtime via dynamic `impor
 ### 1.4 Fail Loudly at Every Boundary
 Amplenote plugins execute inside the host editor where silent rejections look like broken buttons:
 - Missing `Gemini API Key` is caught before prompting via `requireApiKey()`.
-- Missing `app.*` methods, non-array `app.prompt` results, empty `createNote` UUIDs, failed `insertNoteContent` calls, and failed or declined `navigate` calls each produce a distinct, sanitized alert.
+- Missing `app.*` methods, unreadable `app.prompt` results, empty `createNote` UUIDs, failed `insertNoteContent` calls, and failed or declined `navigate` calls each produce a distinct, sanitized alert.
 - Oversized custom topics (`> 200` characters) are flagged in the start alert instead of being silently truncated.
+- A generation that Gemini cut short (`finishReason` `MAX_TOKENS`/`SAFETY`/`RECITATION`) is saved with a visible "review may be incomplete" note rather than being presented as complete.
+- The whole Gemini run is bounded by a shared deadline (`GEMINI_TOTAL_TIMEOUT_MS`), and a `429` `Retry-After` is honored, so a stuck request never looks like a dead button.
+- Checkbox answers are parsed with `toBoolean()`, so a host that returns `"false"`/`"0"`/`"off"` as strings cannot silently flip every modifier on.
 - Note creation is strictly additive (`createNote` under `-reports/-critics`), never modifying or deleting existing notes.
+- A final safety-net wrapper guarantees no unexpected error (including a rejected `app.alert`) escapes the app-option handler as an unhandled rejection.
 
 ### 1.5 Untrusted Output Boundaries
 User-supplied custom topics pass through `sanitizeInline()` to strip invisible/control/bidi characters, collapse newlines, and enforce length caps before reaching prompts, titles, alerts, or notes. The topic is additionally stripped of angle brackets and delimited in `<topic>` tags that the model is instructed to treat strictly as subject matter.
