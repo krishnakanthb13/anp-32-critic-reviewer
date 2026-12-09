@@ -153,3 +153,42 @@ npx prettier --check "anp-32-critic-reviewer/critic-reviewer.js" "anp-32-critic-
 # Bundle
 node esbuild.js 32
 ```
+
+---
+
+## Cross-Plugin Sync Pass (2026-12-09 · `v0.0.11`–`v0.0.15`)
+
+Aligned `anp-32-critic-reviewer` with code-point notice counting, 504 fast-failover, Markdown metadata escaping, non-blocking progress, orphan-note rollback, and local package tooling:
+
+- **Validation & Gemini Fixes (`v0.0.11`):**
+  - Fixed UTF-16 `.length` vs Unicode code-point mismatch in `buildInputNotices()` (`lib/constants.js`): now counts `Array.from(sanitizeInline(custom, Number.MAX_SAFE_INTEGER)).length` so 101–200 astral emojis no longer trigger false truncation warnings.
+  - Added `504` fast-failover in `generateContentWithRetry()` (`lib/api/gemini.js`) so timeouts advance immediately to the next fallback model instead of re-waiting on the stalled model.
+- **Markdown Security (`v0.0.11`–`v0.0.12`):**
+  - Added `escapeMarkdownInline()` in `lib/utils/security.js` and applied it to `topic` and `model` in `formatCriticNote()` (`lib/features/criticReview.js`).
+- **UX, Packaging & Verification (`v0.0.11`–`v0.0.15`):**
+  - Added non-blocking `setStatus()` in `lib/api/amplenote.js` and `criticReview.js` (replacing the modal `STATUS_MESSAGES.started` alert while still surfacing `options.notices` when present), `encodeURIComponent(safeUuid)` in `openNote`, and transactional `deleteNote()` rollback on `insertNoteContent` failure.
+  - Added local `package.json` with scoped `build` and `test` scripts.
+  - Verified **5 suites / 61 tests passing** (including astral emoji code-point regression test), ESLint clean, `build/critic-reviewer.compiled.js` rebuilt, and `README.md`, `CODE_DOCUMENTATION.md`, `SECURITY.md`, and `test/critic-reviewer.test.{log,md,txt}` updated.
+
+### Sync Checklist (Phases 1–3)
+
+#### Phase 1: Critical Reliability & Bug Fixes (Completed)
+- [x] **`anp-30`**: Add `warrantsModelFallback` (404 & 400 "not found/supported") to `lib/api/gemini.js`.
+- [x] **`anp-30` & `anp-31`**: Add `GEMINI_TOTAL_TIMEOUT_MS` / `totalBudgetMs` (90s) deadline + `Math.min(perAttemptTimeoutMs, remaining)` to `generateContentWithRetry`.
+- [x] **`anp-30` & `anp-33`**: Add `part?.thought !== true` filter to `extractText` in `lib/api/gemini.js`.
+- [x] **`anp-30` & `anp-33`**: Log `${modelUsed} (fallback from ${options.model})` in the note footer when fallback occurs.
+- [x] **`anp-32`**: Fix `buildInputNotices` to count `Array.from(sanitizeInline(custom, Number.MAX_SAFE_INTEGER)).length` instead of UTF-16 `.length`.
+
+#### Phase 2: Transport, Security & Coercion Parity (Completed)
+- [x] **`anp-30`, `anp-31`, `anp-33`**: Port `withTimeout(response.json(), remaining)` and `parseRetryAfter` (429 `Retry-After` header) from `anp-32`.
+- [x] **`anp-30`, `anp-31`, `anp-32`**: Exclude `504` from same-model retry so timeouts advance immediately to the next model (from `anp-33`).
+- [x] **`anp-30`, `anp-31`, `anp-33`**: Port `lib/utils/coerce.js` (`normalizePromptResult` + `toBoolean`) and `requireAppMethod` + `assertHttpsUrl` from `anp-32`.
+- [x] **`anp-30` & `anp-33`**: Add `<topic>` tag wrapping + `<>` stripping + anti-injection instruction to prompt builders (from `anp-31`/`anp-32`).
+- [x] **`anp-30`, `anp-31`, `anp-32`**: Standardize Markdown escaping (`escapeMarkdownInline` in `anp-30`/`anp-32`/`anp-33`, and `escapeMarkdown(safeModel)` in `anp-31`).
+
+#### Phase 3: UX & Workspace Polish (Completed)
+- [x] **`anp-30`, `anp-31`, `anp-32`**: Replace blocking modal `alert(STATUS_MESSAGES.started)` with non-blocking `setStatus(app, ...)` and add `deleteNote` rollback on failed `insertNoteContent` (from `anp-33`).
+- [x] **`anp-30`, `anp-31`, `anp-32`**: Add `encodeURIComponent(safeUuid)` in `openNote` (from `anp-33`).
+- [x] **`anp-33`**: Remove `console.error` from `amplenote.js` for zero-console parity.
+- [x] **`anp-31`, `anp-32`, `anp-33`**: Add local `package.json` (matching `anp-30`) so `npm test` / `npm run build` work cleanly per folder.
+- [x] **All 4**: Update docs (`CODE_DOCUMENTATION.md`, `SECURITY.md`, `README.md`, `DESIGN_PHILOSOPHY.md`), test logs/reports (`.test.{log,md,txt}`), and compiled bundles (`build/*.compiled.js`).
